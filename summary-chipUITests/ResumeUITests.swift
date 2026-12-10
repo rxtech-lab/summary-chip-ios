@@ -56,18 +56,70 @@ nonisolated final class ResumeUITests: XCTestCase {
         press(actions)
         let export = app.descendants(matching: .any)["resume-export"].firstMatch
         press(export)
+        #if os(iOS)
+        let rootBar = app.navigationBars["Export Résumé"]
+        let rootBack = navigationAction("resume-export-back", in: rootBar)
+        let dragStart = rootBar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15))
+        dragStart.press(forDuration: 0.05, thenDragTo: dragStart.withOffset(CGVector(dx: 0, dy: 260)))
+        XCTAssertTrue(rootBack.isHittable, "Dragging the sheet keeps the export flow open")
+        #endif
         let company = app.buttons["export-company-" + variantID]
         XCTAssertTrue(company.waitForExistence(timeout: 8), app.debugDescription)
         press(company)
+        #if os(iOS)
+        press(navigationAction("Choose Template", in: app.navigationBars["Language and Revision"]))
+        let previewAction = navigationAction("Preview PDF", in: app.navigationBars["Template"])
+        capture("Resume Template", in: app)
+        press(previewAction)
+        #else
         press(app.buttons["Choose Template"])
         press(app.buttons["Preview PDF"])
+        #endif
         let preview = app.descendants(matching: .any)["paper-pdf"].firstMatch
         XCTAssertTrue(preview.waitForExistence(timeout: 75), app.debugDescription)
+        #if os(iOS)
+        let previewBar = app.navigationBars["Export Preview"]
+        let menu = navigationAction("resume-export-actions", in: previewBar)
+        XCTAssertFalse(app.buttons["resume-export-back"].exists)
+        for title in ["Publish Link", "Save DOCX", "Save PDF"] {
+            XCTAssertFalse(app.buttons[title].exists, "\(title) is inside the Export menu")
+        }
+        capture("Resume Export Preview", in: app)
+        press(menu)
+        for title in ["Publish Link", "Save DOCX", "Save PDF"] {
+            XCTAssertTrue(app.buttons[title].waitForExistence(timeout: 5), app.debugDescription)
+        }
+        capture("Resume Export Menu", in: app)
+        press(app.buttons["Publish Link"])
+        let publishBar = app.navigationBars["Publish Résumé"]
+        _ = navigationAction("Publish Previewed PDF", in: publishBar)
+        for bar in [publishBar, previewBar, app.navigationBars["Template"], app.navigationBars["Language and Revision"]] {
+            press(navigationAction("BackButton", in: bar))
+        }
+        press(navigationAction("resume-export-back", in: rootBar))
+        XCTAssertTrue(rootBar.waitForNonExistence(timeout: 5), app.debugDescription)
+        #else
+        capture("Pinned company PDF preview", in: app)
+        press(app.buttons["resume-export-close"])
+        #endif
+    }
+
+    #if os(iOS)
+    @MainActor private func navigationAction(_ title: String, in bar: XCUIElement) -> XCUIElement {
+        let button = bar.buttons[title]
+        XCTAssertTrue(button.waitForExistence(timeout: 10), bar.debugDescription)
+        XCTAssertTrue(button.isHittable, "\(title) is tappable in the navigation bar")
+        XCTAssertFalse(bar.buttons["Close"].exists)
+        XCTAssertFalse(bar.buttons["resume-export-close"].exists)
+        return button
+    }
+    #endif
+
+    @MainActor private func capture(_ name: String, in app: XCUIApplication) {
         let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "Pinned company PDF preview"
+        shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
-        press(app.buttons["resume-export-close"])
     }
 
     @MainActor private func verifyChatEdit(_ app: XCUIApplication, familyURL: URL, variantID: String, token: String) async throws {
