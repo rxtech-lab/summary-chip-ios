@@ -41,7 +41,19 @@ struct ResumeExportSheet: View {
         NavigationStack(path: $path) {
             companyPage
                 .navigationTitle("Export Résumé")
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+                .toolbar {
+                    #if os(iOS)
+                    if path.isEmpty {
+                        ToolbarItem(placement: .summaryLeading) {
+                            Button { dismiss() } label: { Image(systemName: "chevron.backward") }
+                                .accessibilityLabel("Back")
+                                .accessibilityIdentifier("resume-export-back")
+                        }
+                    }
+                    #else
+                    ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                    #endif
+                }
                 .navigationDestination(for: Step.self) { step in
                     switch step {
                     case .edition: editionPage
@@ -51,6 +63,10 @@ struct ResumeExportSheet: View {
                     }
                 }
         }
+        #if os(iOS)
+        .interactiveDismissDisabled()
+        .presentationDragIndicator(.hidden)
+        #endif
         .fileExporter(isPresented: $exporting, document: file, contentType: type, defaultFilename: edition.document.candidateName) { result in
             if case .failure(let error) = result { action.error = error.localizedDescription }
         }
@@ -86,13 +102,19 @@ struct ResumeExportSheet: View {
 
     // MARK: Step 1 – language and revision
 
+    private var editionHeader: ResumeExportHeader {
+        ResumeExportHeader(step: .edition, title: edition.companyName, subtitle: edition.provenance)
+    }
+
     private var editionPage: some View {
         Form {
+            #if !os(iOS)
             Section {
-                ResumeExportHeader(step: .edition, title: edition.companyName, subtitle: edition.provenance)
+                editionHeader
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
             }
+            #endif
             Section {
                 Picker(selection: Binding(get: { edition.language }, set: { language in
                     action.run("Opening edition…") { try await load(edition.variantId, language) }
@@ -105,13 +127,19 @@ struct ResumeExportSheet: View {
                         Text("\(item.origin.capitalized) r\(item.revision) · \(item.createdAt.formatted(date: .abbreviated, time: .shortened))").tag(item.revisionToken)
                     }
                 } label: { Label("Revision", systemImage: "clock.arrow.circlepath") }
+            } header: {
+                #if os(iOS)
+                editionHeader
+                    .foregroundStyle(.primary)
+                    .textCase(nil)
+                #endif
             } footer: {
                 Text("Pick an older revision to export the résumé exactly as it was saved then.")
             }
         }
         .formStyle(.grouped)
         .navigationTitle("Language and Revision")
-        .resumeExportFooter {
+        .resumeExportPrimaryAction {
             Button {
                 action.run("Opening revision…") {
                     edition = try await api.resume(id: initial.familyId, variantId: edition.variantId, language: edition.language, revisionToken: selection)
@@ -128,14 +156,20 @@ struct ResumeExportSheet: View {
         return [GridItem(.adaptive(minimum: 136), spacing: 12, alignment: .top)]
     }
 
+    private var templateHeader: ResumeExportHeader {
+        ResumeExportHeader(step: .template, title: "Design your PDF", subtitle: edition.companyName + " · " + SummaryLanguage.displayName(for: edition.language))
+    }
+
     private var templatePage: some View {
         Form {
+            #if !os(iOS)
             Section {
-                ResumeExportHeader(step: .template, title: "Design your PDF", subtitle: edition.companyName + " · " + SummaryLanguage.displayName(for: edition.language))
+                templateHeader
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
             }
-            Section("Template") {
+            #endif
+            Section {
                 LazyVGrid(columns: templateColumns, spacing: 12) {
                     ForEach(ResumePresentation.Template.allCases, id: \.self) { template in
                         ResumeTemplateCard(template: template, selected: presentation.template == template) {
@@ -144,6 +178,17 @@ struct ResumeExportSheet: View {
                     }
                 }
                 .padding(.vertical, 6)
+            } header: {
+                #if os(iOS)
+                VStack(alignment: .leading, spacing: 18) {
+                    templateHeader
+                    Text("Template").foregroundStyle(.secondary)
+                }
+                .foregroundStyle(Color.primary)
+                .textCase(nil)
+                #else
+                Text("Template")
+                #endif
             }
             Section("Layout") {
                 Picker(selection: $presentation.paperSize) {
@@ -157,7 +202,7 @@ struct ResumeExportSheet: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Template")
-        .resumeExportFooter {
+        .resumeExportPrimaryAction {
             Button {
                 action.run("Rendering preview…") {
                     let prepared = try await api.previewResume(target: edition.target, presentation: presentation)
@@ -189,8 +234,26 @@ struct ResumeExportSheet: View {
         .background(.background.secondary)
         .navigationTitle("Export Preview")
         .toolbar {
+            #if os(iOS)
+            ToolbarItem(placement: .summaryTrailing) {
+                Menu {
+                    publishLinkButton.accessibilityIdentifier("resume-publish-link")
+                    saveDOCXButton.accessibilityIdentifier("resume-save-docx")
+                    savePDFButton.accessibilityIdentifier("resume-save-pdf")
+                } label: {
+                    HStack(spacing: 5) {
+                        Text("Export")
+                        Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+                    }
+                }
+                .accessibilityLabel("Export")
+                .accessibilityIdentifier("resume-export-actions")
+            }
+            #else
             ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.accessibilityIdentifier("resume-export-close") }
+            #endif
         }
+        #if !os(iOS)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) { exportButtons }
@@ -201,25 +264,45 @@ struct ResumeExportSheet: View {
             .frame(maxWidth: .infinity)
             .background(.bar)
         }
+        #endif
     }
 
-    @ViewBuilder private var exportButtons: some View {
-        Button { path.append(.publish) } label: { Label("Publish Link", systemImage: "link").frame(maxWidth: .infinity) }
-            .buttonStyle(.bordered)
+    private var publishLinkButton: some View {
+        Button { path.append(.publish) } label: { exportLabel("Publish Link", systemImage: "link") }
+    }
+
+    private var saveDOCXButton: some View {
         Button {
             guard let preview else { return }
             action.run("Preparing Word document…") {
                 file = ResumeFile(try await api.resumeArtifact(path: preview.docxUrl))
                 type = ResumeFile.wordType; exporting = true
             }
-        } label: { Label("Save DOCX", systemImage: "doc.richtext").frame(maxWidth: .infinity) }
-            .buttonStyle(.bordered)
+        } label: { exportLabel("Save DOCX", systemImage: "doc.richtext") }
+    }
+
+    private var savePDFButton: some View {
         Button { if let pdf { file = ResumeFile(pdf); type = .pdf; exporting = true } } label: {
-            Label("Save PDF", systemImage: "arrow.down.doc").frame(maxWidth: .infinity)
+            exportLabel("Save PDF", systemImage: "arrow.down.doc")
         }
-        .buttonStyle(.borderedProminent)
         .keyboardShortcut(.defaultAction)
     }
+
+    @ViewBuilder private func exportLabel(_ title: LocalizedStringKey, systemImage: String) -> some View {
+        #if os(iOS)
+        Label(title, systemImage: systemImage)
+        #else
+        Label(title, systemImage: systemImage).frame(maxWidth: .infinity)
+        #endif
+    }
+
+    #if !os(iOS)
+    @ViewBuilder private var exportButtons: some View {
+        publishLinkButton.buttonStyle(.bordered)
+        saveDOCXButton.buttonStyle(.bordered)
+        savePDFButton.buttonStyle(.borderedProminent)
+    }
+    #endif
 
     private func select(variant: String?) {
         action.run("Opening edition…") {
@@ -435,19 +518,33 @@ private struct ResumeTemplateCard: View {
 }
 
 private extension View {
-    /// Pins the primary step action to the bottom of an export page.
-    func resumeExportFooter(@ViewBuilder _ button: () -> some View) -> some View {
-        safeAreaInset(edge: .bottom, spacing: 0) {
-            HStack {
-                Spacer()
-                button()
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .keyboardShortcut(.defaultAction)
+    func resumeExportPrimaryAction(isVisible: Bool = true, @ViewBuilder _ button: () -> some View) -> some View {
+        #if os(iOS)
+        toolbar {
+            if isVisible {
+                ToolbarItem(placement: .summaryTrailing) {
+                    button()
+                        .labelStyle(.titleOnly)
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                }
             }
-            .padding(.horizontal, 24).padding(.vertical, 14)
-            .background(.bar)
         }
+        #else
+        safeAreaInset(edge: .bottom, spacing: 0) {
+            if isVisible {
+                HStack {
+                    Spacer()
+                    button()
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .keyboardShortcut(.defaultAction)
+                }
+                .padding(.horizontal, 24).padding(.vertical, 14)
+                .background(.bar)
+            }
+        }
+        #endif
     }
 }
 
@@ -523,20 +620,13 @@ private struct ResumePublishForm: View {
                 }
             }
         }
+        #if os(iOS)
+        .scrollDismissesKeyboard(.never)
+        #endif
         .formStyle(.grouped).navigationTitle("Publish Résumé")
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if result == nil {
-                HStack {
-                    Spacer()
-                    Button(previous == nil ? "Publish Previewed PDF" : "Republish Previewed PDF", systemImage: "paperplane") { publish() }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(approved.count < (preview.missingTranslationPaths?.count ?? 0) || (access == .invited && invitees.nilIfBlank == nil))
-                }
-                .padding(.horizontal, 24).padding(.vertical, 14)
-                .background(.bar)
-            }
+        .resumeExportPrimaryAction(isVisible: result == nil) {
+            Button(previous == nil ? "Publish Previewed PDF" : "Republish Previewed PDF", systemImage: "paperplane") { publish() }
+                .disabled(approved.count < (preview.missingTranslationPaths?.count ?? 0) || (access == .invited && invitees.nilIfBlank == nil))
         }
         .task { do { links = try await api.resumePublications(id: resume.familyId) } catch { action.error = error.localizedDescription } }
         .onChange(of: linkId) { _, _ in
