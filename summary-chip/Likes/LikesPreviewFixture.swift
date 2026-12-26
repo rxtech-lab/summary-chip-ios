@@ -213,7 +213,8 @@ nonisolated final class LikesPreviewStore: @unchecked Sendable {
             guard let trip = items.first(where: { $0.id == id && $0.kind == "trip" }) else { return notFound }
             let document = TripTourPreviewPhotos.document(Data(Self.tripDocument.utf8))
             return json(["trip": [
-                "id": trip.id, "slug": trip.slug, "revision": 3, "visibility": "public", "isOwner": false,
+                "id": trip.id, "slug": trip.slug, "revision": 3, "visibility": "public",
+                "isOwner": ProcessInfo.processInfo.arguments.contains("--preview-trip-owner"),
                 "createdAt": iso(trip.createdAt), "updatedAt": iso(trip.createdAt),
                 "shareUrl": "https://summary.rxlab.app/s/\(trip.slug)", "document": document,
                 "likedAt": iso(likes[trip.id]), "planSelections": planSelections,

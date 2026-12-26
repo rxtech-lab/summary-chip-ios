@@ -469,3 +469,74 @@ nonisolated final class ScreenshotTests: XCTestCase {
         }
     }
 }
+
+// MARK: - Compact trip sheet
+
+extension ScreenshotTests {
+    @MainActor func test04aTripSheet() throws {
+        try XCTSkipIf(isPad, "The trip sheet is a compact layout.")
+        let app = launch(extraArguments: ["--preview-trip-owner"])
+        openTrip(app)
+        settle(2)
+        capture(app, "04a-trip-diary")
+        selectPane(app, "Expenses")
+        let expenses = app.descendants(matching: .any)["trip-expenses-pane"].firstMatch
+        XCTAssertTrue(expenses.waitForExistence(timeout: 5))
+        settle()
+        capture(app, "04a-trip-expenses")
+        let top = expenses.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+        let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
+        top.withOffset(CGVector(dx: 0, dy: 6)).press(forDuration: 0.2, thenDragTo: bottom)
+        settle()
+        capture(app, "04a-trip-collapsed")
+        let expand = app.buttons["trip-expand-pane"].firstMatch
+        XCTAssertTrue(expand.waitForExistence(timeout: 5))
+        let add = app.buttons["trip-pane-add"].firstMatch
+        XCTAssertTrue(add.isHittable)
+        XCTAssertTrue(expand.isHittable)
+        XCTAssertFalse(expand.frame.intersects(add.frame))
+        checkMapControls(app)
+        expand.tap()
+        XCTAssertTrue(expand.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(expenses.isHittable)
+        XCTAssertTrue(app.buttons["trip-more-menu"].firstMatch.isHittable)
+        top.withOffset(CGVector(dx: 0, dy: 6)).press(forDuration: 0.2, thenDragTo: bottom)
+        XCTAssertTrue(expand.waitForExistence(timeout: 5))
+        selectPane(app, "Diary")
+        let strip = app.descendants(matching: .any)["trip-day-strip"].firstMatch
+        XCTAssertTrue(strip.waitForExistence(timeout: 5))
+        settle()
+        capture(app, "04a-trip-days")
+        XCTAssertTrue(strip.isHittable)
+    }
+
+    @MainActor private func checkMapControls(_ app: XCUIApplication) {
+        let agent = app.buttons["trip-agent"].firstMatch
+        let more = app.buttons["trip-more-menu"].firstMatch
+        let menu = app.buttons["trip-map-menu"].firstMatch
+        let actions = ["trip-map-follow", "trip-map-overview", "trip-map-locate"].map { app.buttons[$0].firstMatch }
+        // Infer the toolbar direction independently so missing the menu on Duo fails the test.
+        if abs(agent.frame.midY - more.frame.midY) > abs(agent.frame.midX - more.frame.midX) {
+            XCTAssertTrue(menu.isHittable)
+            XCTAssertFalse(menu.frame.intersects(agent.frame))
+            XCTAssertFalse(menu.frame.intersects(more.frame))
+            for action in actions { XCTAssertFalse(action.exists) }
+            menu.tap()
+            XCTAssertTrue(actions[1].waitForExistence(timeout: 5))
+            for action in actions { XCTAssertTrue(action.isHittable) }
+            capture(app, "04a-trip-map-menu")
+            actions[1].tap()
+            XCTAssertTrue(actions[1].waitForNonExistence(timeout: 5))
+            menu.tap()
+            XCTAssertTrue(actions[0].waitForExistence(timeout: 5))
+            actions[0].tap()
+        } else {
+            XCTAssertFalse(menu.exists)
+            for button in actions {
+                XCTAssertTrue(button.isHittable)
+                XCTAssertFalse(button.frame.intersects(agent.frame))
+                XCTAssertFalse(button.frame.intersects(more.frame))
+            }
+        }
+    }
+}

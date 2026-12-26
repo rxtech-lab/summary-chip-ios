@@ -344,7 +344,7 @@ enum TripPane: String, CaseIterable, Identifiable {
     }
 }
 
-/// Above the diary: the day being read and the day picker. All the iPhone sheet shows when collapsed. All the iPhone sheet shows when collapsed.
+/// The current day and day picker above the expanded diary.
 struct TripDiaryBar: View {
     let document: TripDocument
     let activeDayID: String?

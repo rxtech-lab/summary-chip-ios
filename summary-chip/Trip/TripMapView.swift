@@ -381,7 +381,7 @@ struct TripMapView: View {
     }
 }
 
-/// Follow / Whole trip / Locate me, top-trailing over the map.
+/// The same actions appear in the folded Duo's toolbar menu or float over the map.
 struct TripMapControls: View {
     let following: Bool
     let overview: Bool
@@ -391,28 +391,39 @@ struct TripMapControls: View {
 
     var body: some View {
         PlatformGlassContainer(spacing: 8) {
-            VStack(spacing: 8) {
-                Button(action: onFollow) {
-                    Label(following ? String(localized: "Following") : String(localized: "Follow"),
-                          systemImage: following ? "location.north.line.fill" : "location.north.line")
-                }
-                .accessibilityIdentifier("trip-map-follow")
-                Button(action: onWholeTrip) {
-                    Label("Whole trip", systemImage: overview ? "map.fill" : "map")
-                }
-                .accessibilityIdentifier("trip-map-overview")
-                Button(action: onLocate) {
-                    Label("Locate me", systemImage: "location")
-                }
-                .accessibilityIdentifier("trip-map-locate")
-            }
+            VStack(spacing: 8) { actions }
             .labelStyle(.iconOnly)
             .font(.body.weight(.semibold))
             .buttonStyle(.platformGlass)
             .buttonBorderShape(.circle)
             .controlSize(.large)
         }
-        .sensoryFeedback(.impact(weight: .light), trigger: following)
+    }
+
+    var menu: some View {
+        Menu {
+            actions
+        } label: {
+            Label("Map", systemImage: overview ? "map.fill" : "map")
+        }
+        .accessibilityIdentifier("trip-map-menu")
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        Button(action: onFollow) {
+            Label(following ? String(localized: "Following") : String(localized: "Follow"),
+                  systemImage: following ? "location.north.line.fill" : "location.north.line")
+        }
+        .accessibilityIdentifier("trip-map-follow")
+        Button(action: onWholeTrip) {
+            Label("Whole trip", systemImage: overview ? "map.fill" : "map")
+        }
+        .accessibilityIdentifier("trip-map-overview")
+        Button(action: onLocate) {
+            Label("Locate me", systemImage: "location")
+        }
+        .accessibilityIdentifier("trip-map-locate")
     }
 }
 

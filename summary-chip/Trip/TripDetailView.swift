@@ -6,6 +6,17 @@ import SummaryKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+#if os(iOS)
+private extension EnvironmentValues {
+    var tripHasSideToolbar: Bool {
+        #if compiler(>=6.4.1)
+        if #available(iOS 27.1, *) { return toolbarVerticalEdge != nil }
+        #endif
+        return false
+    }
+}
+#endif
+
 /// A trip diary whose scroll drives the map: the camera frames the day being read and a traveler
 /// moves along its route. iPad and Mac show map and diary side by side; iPhone shows the map
 /// full screen with the diary in a persistent bottom sheet, like Maps.
@@ -65,9 +76,10 @@ struct TripDetailView: View {
     @Environment(\.scenePhase) private var scenePhase
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.tripHasSideToolbar) private var hasSideToolbar
     #endif
 
-    private static let collapsedDetent = PresentationDetent.fraction(0.12)
+    private static let collapsedDetent = PresentationDetent.height(76)
 
     init(environment: AppEnvironment, tripID: String, title: String = "", onOpenTrip: (() -> Void)? = nil) {
         self.environment = environment
@@ -80,6 +92,14 @@ struct TripDetailView: View {
     private var isCompact: Bool {
         #if os(iOS)
         sizeClass == .compact
+        #else
+        false
+        #endif
+    }
+
+    private var usesMapMenu: Bool {
+        #if os(iOS)
+        isCompact && hasSideToolbar
         #else
         false
         #endif
@@ -334,25 +354,43 @@ struct TripDetailView: View {
     }
 
     #if os(iOS)
+    // Leave the lowest button in a vertical navigation bar accessible above the sheet.
+    private var middleDetent: PresentationDetent { hasSideToolbar ? .fraction(0.37) : .medium }
+
+    private var sheetSelection: Binding<PresentationDetent> {
+        Binding(
+            get: { detent == .medium ? middleDetent : detent },
+            set: { detent = $0 == middleDetent ? .medium : $0 }
+        )
+    }
+
     /// Full-screen map; the diary lives in a sheet that stays up while the trip is shown.
     private func compactLayout(_ document: TripDocument) -> some View {
         map(document)
-            .ignoresSafeArea()
             .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { insets in
                 safeArea = insets
                 updateObscured()
             }
             .sheet(isPresented: $showsDiary) {
+                let collapsed = detent == Self.collapsedDetent
                 diary(document) { _ in 28 }
+                    .safeAreaPadding(.top, pane == .diary ? 0 : 8)
                     .safeAreaInset(edge: .top, spacing: 0) {
-                        if pane == .diary {
+                        if pane == .diary, !collapsed {
                             TripDiaryBar(document: document, activeDayID: activeDayID, onSelect: jump)
-                                .clipShape(.rect(cornerRadius: 26))
-                                .platformGlassEffect(.regular, in: .rect(cornerRadius: 26))
-                                .padding(.horizontal, 10)
-                                .padding(.top, 6)
+                                .padding(.top, 8)
+                                .background(.bar)
                         }
                     }
+                    // Keep scroll positions alive without exposing part of a card at the smallest stop.
+                    .opacity(collapsed ? 0 : 1)
+                    .allowsHitTesting(!collapsed)
+                    .accessibilityHidden(collapsed)
+                    .overlay {
+                        if collapsed { collapsedBar(document) }
+                    }
+                    // Only the full-height sheet reaches the Duo's status indicators.
+                    .ignoresSafeArea(.container, edges: hasSideToolbar && detent != .large ? .horizontal : [])
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                         sheetHeight = height
                         updateObscured()
@@ -362,10 +400,10 @@ struct TripDetailView: View {
                         if isExportingPDF { ActionStatusOverlay(String(localized: "Preparing PDF…")) }
                     }
                     .presentationDetents(
-                        isExportingPDF ? [.medium, .large] : [Self.collapsedDetent, .medium, .large],
-                        selection: $detent
+                        isExportingPDF ? [middleDetent, .large] : [Self.collapsedDetent, middleDetent, .large],
+                        selection: sheetSelection
                     )
-                    .presentationBackgroundInteraction(isExportingPDF ? .disabled : .enabled(upThrough: .medium))
+                    .presentationBackgroundInteraction(isExportingPDF ? .disabled : .enabled(upThrough: middleDetent))
                     .presentationContentInteraction(.scrolls)
                     .presentationDragIndicator(.visible)
                     .interactiveDismissDisabled()
@@ -387,12 +425,64 @@ struct TripDetailView: View {
                 camera.frozen = detent == .large
                 if detent != .large { camera.show(dayID: activeDayID, in: document, force: true) }
             }
+            .sensoryFeedback(.selection, trigger: detent)
             // Re-fit once the sheet settles at a new height.
             .task(id: Int(sheetHeight / 24)) {
                 try? await Task.sleep(for: .milliseconds(300))
                 guard !Task.isCancelled, let document = model.displayDocument else { return }
                 camera.show(dayID: activeDayID, in: document, force: true)
             }
+    }
+
+    @ViewBuilder
+    private func collapsedBar(_ document: TripDocument) -> some View {
+        if pane == .diary, !document.days.isEmpty {
+            TripDayStrip(document: document, activeDayID: activeDayID, onSelect: jump)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 8)
+        } else {
+            HStack(spacing: 12) {
+                Button {
+                    detent = .medium
+                } label: {
+                    HStack {
+                        Label(pane.title, systemImage: pane.systemImage)
+                            .font(.headline)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.up")
+                            .foregroundStyle(.secondary)
+                            .font(.subheadline.bold())
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("trip-expand-pane")
+                if canEdit {
+                    Menu {
+                        switch pane {
+                        case .diary:
+                            addMenuItems
+                        case .bookings:
+                            Button("Add Transport", systemImage: "tram") { present(.transport(nil)) }
+                            Button("Add Hotel", systemImage: "bed.double") { present(.hotel(nil)) }
+                        case .expenses:
+                            Button("Fill In Form", systemImage: "square.and.pencil") { present(.expense(nil)) }
+                            Button("Fill with AI", systemImage: "sparkles") { present(.expenseAgent) }
+                        }
+                    } label: {
+                        Label("Add", systemImage: "plus")
+                            .labelStyle(.iconOnly)
+                            .frame(width: 44, height: 44)
+                            .background(.quaternary, in: Circle())
+                    }
+                    .accessibilityIdentifier("trip-pane-add")
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+        }
     }
     #endif
 
@@ -410,19 +500,28 @@ struct TripDetailView: View {
             onOpenPlace: { showPlace($0.id) },
             usesInlinePlaceCallout: isCompact
         )
+        // Only the map extends behind the bars. The Duo can put navigation on either side.
+        .ignoresSafeArea(edges: isCompact ? .all : [])
         .overlay(alignment: .topTrailing) {
-            TripMapControls(
-                following: camera.following,
-                overview: camera.overview,
-                onFollow: {
-                    if camera.following { camera.following = false } else { camera.resumeFollowing(dayID: activeDayID, in: document) }
-                },
-                onWholeTrip: { camera.showWholeTrip(document) },
-                onLocate: locate
-            )
-            .padding(.top, isCompact ? safeArea.top + 8 : 12)
-            .padding(.trailing, 12)
+            if !usesMapMenu {
+                mapControls(document)
+                    .padding(.top, isCompact ? 8 : 12)
+                    .padding(.trailing, 12)
+            }
         }
+        .sensoryFeedback(.impact(weight: .light), trigger: camera.following)
+    }
+
+    private func mapControls(_ document: TripDocument) -> TripMapControls {
+        TripMapControls(
+            following: camera.following,
+            overview: camera.overview,
+            onFollow: {
+                if camera.following { camera.following = false } else { camera.resumeFollowing(dayID: activeDayID, in: document) }
+            },
+            onWholeTrip: { camera.showWholeTrip(document) },
+            onLocate: locate
+        )
     }
 
     /// The diary, or the hotels or expenses pane over it. The diary stays laid out underneath so
@@ -517,7 +616,9 @@ struct TripDetailView: View {
             camera.obscured = EdgeInsets()
             return
         }
-        camera.obscured = EdgeInsets(top: safeArea.top, leading: 0, bottom: max(sheetHeight, safeArea.bottom), trailing: 0)
+        var obscured = safeArea
+        obscured.bottom = max(sheetHeight, safeArea.bottom)
+        camera.obscured = obscured
     }
 
     // MARK: Toolbar
@@ -554,6 +655,11 @@ struct TripDetailView: View {
                     Label("Add", systemImage: "plus")
                 }
                 .accessibilityIdentifier("trip-add-menu")
+            }
+        }
+        if usesMapMenu, let document = model.displayDocument {
+            ToolbarItem(placement: .summaryTrailing) {
+                mapControls(document).menu
             }
         }
         if canEdit, model.document != nil {
